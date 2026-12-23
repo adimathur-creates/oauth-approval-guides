@@ -54,6 +54,8 @@ async function think(ai, prompt, quick) {
 
 /* ---------- opening pages ---------- */
 const root = host => host.split(".").slice(/\.(co|com|org|net)\.[a-z]{2}$/.test(host) ? -3 : -2).join(".");
+/* slack.com and docs.slack.dev are the same company. */
+export const brand = host => root(host).split(".")[0];
 export function safe(u) {
   const s = E.https(u); if (!s) return "";
   const x = new URL(s), h = x.hostname;
@@ -96,9 +98,11 @@ async function open(url) {
   if (!p || p.text.length < 700) { try { const j = await get(u.replace(/[?#].*$/, "").replace(/\/$/, "") + ".md"); if (j && !/<html/i.test(j.body.slice(0, 500))) { const q = readable(j.body, u); if (q.text.length > (p?.text.length || 300)) p = q; } } catch {} }
   if (!p || p.text.length < 700) { try { const j = await get("https://r.jina.ai/" + u, { "x-return-format": "markdown" }); if (j) { const q = readable(j.body, u); if (q.text.length > (p?.text.length || 300) && !/^(Title: )?.{0,80}(404|not found|access denied|just a moment)/i.test(q.text)) p = q; } } catch {} }
   if (p && /\b404\b|not found|(does ?n.t|does not) exist|can.t be found|access denied/i.test(p.title + " " + p.text.slice(0, 160))) return null;
-  return p && p.text.length > 300 ? { url: u, ...p } : null;
+  /* If the provider moved the page, use the new address, so its new home gets searched too. */
+  return p && p.text.length > 300 ? { ...p, url: r && brand(new URL(r.url).hostname) === brand(new URL(u).hostname) ? safe(r.url) || u : u } : null;
 }
 
+const NOISE = /\/(news|press|newsroom|customers?|customer-stories|case-stud[^/]*|careers|jobs|contact[^/]*|pricing|intl|events?|webinars?|investor[^/]*|podcast|gated)(\/|$)/i;
 /* Old forum threads are full of guesses, so they aren't used as sources. */
 const FORUM = /^https:\/\/[^/]*(forum|community|discuss)|\/(forum|community|t)\//i;
 /* A provider's sitemap lists its real pages, including the blog posts and help articles its docs don't link to. */
@@ -116,19 +120,23 @@ export async function investigate(app, ai, say, { openPage = open, ask = think, 
   const plan = E.parse(await ask(ai, E.planPages(app), "best"));
   if (plan.none) throw new Error(String(plan.reason || "I couldn't tell which app that is. Try its website.").slice(0, 200));
   const site = String(plan.site || "").replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, "");
-  await visit([...(Array.isArray(plan.urls) ? plan.urls : []).slice(0, 9), ...(site ? [`https://developers.${root(site)}/`, `https://docs.${root(site)}/llms.txt`] : [])]);
+  await visit([...(Array.isArray(plan.urls) ? plan.urls : []).slice(0, 9), ...(site ? [`https://developers.${root(site)}/`, `https://docs.${root(site)}/`, `https://docs.${brand(site)}.dev/`] : [])]);
   /* A guessed address often has the right folder and the wrong last word, so go up a level the way a person would. */
   const up = [...tried].filter(u => /^https:.*\/.+\/.+/.test(u) && ![...pages.keys()].some(p => p.startsWith(u))).flatMap(u => { const x = new URL(u), seg = x.pathname.split("/").filter(Boolean), out = []; for (let n = seg.length - 1; n > 0 && out.length < 6; n--) { const dir = x.origin + "/" + seg.slice(0, n).join("/"); if (SETUP.test(dir) || MUST.test(dir) || /doc|develop/i.test(dir)) out.push(dir + "/", ...(/\.html?$/.test(x.pathname) ? [dir + ".html"] : [])); } return out; });
   if (up.length) await visit(up);
   if (!pages.size && site) await visit([`https://${site}/`, `https://www.${site}/developers`, `https://help.${root(site)}/`]);
   /* Only the provider's own links, best match first. The agent picks from these by number, so it can't invent an address. */
-  const homes = new Set([site, ...[...pages.keys()].map(u => new URL(u).hostname)].filter(Boolean).map(root));
-  const hosts = [...new Set([...pages.keys()].map(u => new URL(u).hostname).filter(h => homes.has(root(h)) && /^(dev|doc|api|help|support|partner)/.test(h)).concat(site ? ["developers." + root(site)] : []))].slice(0, 4);
-  const listed = (await Promise.all(hosts.map(listPages))).flat().slice(0, 20000).map(u => ({ u, t: (new URL(u).pathname.split("/").filter(Boolean).pop() || "").replace(/[-_]/g, " ").slice(0, 80) }));
-  const found = () => { const m = new Map(); for (const p of [...pages.values(), { links: listed }]) for (const l of p.links) { const x = new URL(l.u), n = new Set((l.u + " " + l.t).toLowerCase().match(KEY) || []).size; if (n && !tried.has(l.u) && !m.has(l.u) && homes.has(root(x.hostname)) && !FORUM.test(l.u) && !/\/(de|fr|es|ja|jp|ko|zh|pt|it|nl|ru|tr|pl|sv|id|ar|vi|th)([-_][a-z]{2,4})?\//i.test(x.pathname) && !/\.(pdf|zip|png|jpe?g|svg|mp4)$/i.test(x.pathname)) m.set(l.u, { u: l.u, t: l.t, n: n + (MUST.test(l.u) || SETUP.test(l.u) ? 2 : 0) + (/how-long|app-?(review|submission|approval)|multi-?dc/i.test(l.u) ? 3 : 0) }); } return [...m.values()].sort((a, b) => b.n - a.n); };
+  const homes = new Set([site, ...[...pages.keys()].map(u => new URL(u).hostname)].filter(Boolean).map(brand));
+  const listed = [], asked = new Set();
+  const list = async () => {
+    const hosts = [...new Set([...[...pages.keys()].map(u => new URL(u).hostname).filter(h => homes.has(brand(h)) && /^(dev|doc|api|help|support|partner)/.test(h)), ...(site ? ["developers." + root(site)] : [])])].filter(h => !asked.has(h)).slice(0, 4);
+    hosts.forEach(h => asked.add(h));
+    for (const u of (await Promise.all(hosts.map(listPages))).flat().slice(0, 20000)) listed.push({ u, t: (new URL(u).pathname.split("/").filter(Boolean).pop() || "").replace(/[-_]/g, " ").slice(0, 80) });
+  };
+  const found = () => { const m = new Map(); for (const p of [...pages.values(), { links: listed }]) for (const l of p.links) { const x = new URL(l.u), n = new Set((l.u + " " + l.t).toLowerCase().match(KEY) || []).size; if (n && !tried.has(l.u) && !m.has(l.u) && homes.has(brand(x.hostname)) && !NOISE.test(x.pathname) && !FORUM.test(l.u) && !/\/(de|fr|es|ja|jp|ko|zh|pt|it|nl|ru|tr|pl|sv|id|ar|vi|th)([-_][a-z]{2,4})?\//i.test(x.pathname) && !/\.(pdf|zip|png|jpe?g|svg|mp4)$/i.test(x.pathname)) m.set(l.u, { u: l.u, t: l.t, n: n + (MUST.test(l.u) || SETUP.test(l.u) ? 2 : 0) + (/how-long|app-?(review|submission|approval)|multi-?dc/i.test(l.u) ? 3 : 0) }); } return [...m.values()].sort((a, b) => b.n - a.n); };
   const opened = () => [...pages.values()].map(p => ({ url: p.url, title: p.title }));
   for (let round = 0; round < 2 && pages.size < 16; round++) {
-    const links = found().slice(0, 140); if (!links.length) break;
+    await list(); const links = found().slice(0, 140); if (!links.length) break;
     const more = E.parse(await ask(ai, E.morePages(app, opened(), links), true));
     const pick = (Array.isArray(more.pick) ? more.pick : []).map(n => links[Number(n) - 1]?.u).filter(Boolean).slice(0, 6), rest = links.map(l => l.u).filter(u => !pick.includes(u)), must = [...new Set([...rest.filter(u => SETUP.test(u)).slice(0, 3), ...rest.filter(u => MUST.test(u)).slice(0, 3)])];
     if (!pick.length && !must.length) break;
