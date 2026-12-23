@@ -10,29 +10,36 @@ const allowed = ip => { const now = Date.now(), h = (hits.get(ip) || []).filter(
 /* ---------- the model: any one of these keys will do ---------- */
 export function access(oidc) {
   const v = process.env, gate = v.AI_GATEWAY_API_KEY || oidc || v.VERCEL_OIDC_TOKEN;
-  if (v.GEMINI_API_KEY) return { kind: "gemini", key: v.GEMINI_API_KEY, models: (v.RESEARCH_MODEL || "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite").split(",") };
+  if (v.GEMINI_API_KEY) return { kind: "gemini", key: v.GEMINI_API_KEY, models: (v.RESEARCH_MODEL || "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3-flash-preview,gemini-3.5-flash-lite").split(",") };
   if (v.ANTHROPIC_API_KEY) return { kind: "claude", url: "https://api.anthropic.com/v1/messages", auth: { "x-api-key": v.ANTHROPIC_API_KEY }, models: [v.RESEARCH_MODEL || "claude-sonnet-5-6"] };
   if (gate) return { kind: "claude", url: "https://ai-gateway.vercel.sh/v1/messages", auth: { authorization: `Bearer ${gate}` }, models: [v.RESEARCH_MODEL || "anthropic/claude-sonnet-5.6"] };
   return null;
 }
-/* Free models are often busy. A busy one goes to the back of the line for the rest of this run. */
+/* Free models are often busy, so each call goes down a line of them. The last one is small:
+   quick jobs may use it at once, writing waits for a better one first. */
+async function call(ai, model, prompt, level, ms) {
+  const post = (url, headers, body) => fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+  const r = ai.kind === "gemini"
+    ? await post(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { "x-goog-api-key": ai.key }, { contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", maxOutputTokens: 24000, thinkingConfig: { thinkingLevel: level } } })
+    : await post(ai.url, { ...ai.auth, "anthropic-version": "2023-06-01" }, { model, max_tokens: 12000, messages: [{ role: "user", content: prompt }] });
+  if (!r.ok) { console.error("model", model, r.status, (await r.text()).slice(0, 300)); return { status: r.status }; }
+  const d = await r.json();
+  return { status: 200, text: ai.kind === "gemini" ? (d.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("") : d.content.filter(b => b.type === "text").map(b => b.text).join("") };
+}
 async function think(ai, prompt, quick) {
-  let last = 0; const line = [...ai.models, ...ai.models.slice(0, 2)];
-  for (const [i, model] of line.entries()) {
-    if (i === ai.models.length) await new Promise(r => setTimeout(r, ai.pause ?? 5000));
-    const late = () => { ai.models = [...ai.models.filter(m => m !== model), model]; };
-    let r; try { r = ai.kind === "gemini"
-      ? await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model.trim()}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": ai.key }, body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", maxOutputTokens: 24000, ...(quick ? { thinkingConfig: { thinkingLevel: "low" } } : {}) } }), signal: AbortSignal.timeout(80000) })
-      : await fetch(ai.url, { method: "POST", headers: { "content-type": "application/json", ...ai.auth, "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model, max_tokens: 12000, messages: [{ role: "user", content: prompt }] }), signal: AbortSignal.timeout(110000) }); } catch (e) { console.error("model", model, e.name); last = 504; late(); continue; }
-    if (r.ok) {
-      const d = await r.json(), text = ai.kind === "gemini" ? (d.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("") : d.content.filter(b => b.type === "text").map(b => b.text).join("");
-      if (text) return text;
-      last = 500; continue;
-    }
-    last = r.status; console.error("model", model, r.status, (await r.text()).slice(0, 400)); late();
-    if (![404, 429, 500, 503].includes(r.status)) break;
+  const all = ai.models.map(m => m.trim()), good = all.length > 1 ? all.slice(0, -1) : all, wait = "wait", busy = ai.busy ||= new Set(), fresh = good.filter(m => !busy.has(m));
+  const line = quick ? [...fresh, ...all.slice(-1), wait, ...good] : [...fresh, ...good.filter(m => busy.has(m)), wait, ...good, wait, ...good.slice(0, 2), ...all.slice(-1)];
+  let last = 0;
+  for (const model of line) {
+    if (model === wait) { await new Promise(r => setTimeout(r, ai.pause ?? 6000)); continue; }
+    if (busy.has(model + "!")) continue;
+    const left = (ai.until || Infinity) - Date.now(); if (left < 8000) break;
+    let r; try { r = await call(ai, model, prompt, quick ? "low" : "medium", Math.min(quick ? 40000 : 90000, left)); } catch (e) { console.error("model", model, e.name); r = { status: 504 }; }
+    if (r.text) { busy.delete(model); console.log("used", model, quick ? "quick" : "full"); return r.text; }
+    last = r.status; busy.add(model);
+    if ([400, 401, 402, 403, 404, 429].includes(last)) busy.add(model + "!");
   }
-  throw new Error(last === 429 || last === 402 ? "This demo has used up its free research for now. Try again later. The eight guides still work." : "The research service didn't answer. Try again in a minute.");
+  throw new Error(last === 429 || last === 402 ? "This demo has used up its free research for now. Try again later. The eight guides still work." : "Google's free AI models are busy right now. Try again in a minute. The eight guides still work.");
 }
 
 /* ---------- opening pages ---------- */
@@ -60,7 +67,9 @@ export function readable(body, url) {
   const text = decode(body.replace(/<(script|style|svg|noscript|template)\b[\s\S]*?<\/\1>/gi, " ").replace(/<\/(p|li|h\d|tr|div|section)>|<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ")).replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
   return { title, text, links };
 }
-const KEY = /oauth|redirect|callback|scope|permission|review|approv|verif|submit|submission|publish|listing|marketplace|app ?store|install|limit|quota|business days|weeks|audit|security|admin|consent|partner|sandbox|production|privacy|data cent/gi;
+const KEY = /oauth|redirect|callback|scope|permission|review|approv|verif|submit|submission|publish|listing|marketplace|app ?store|install|limit|quota|business days|weeks|audit|security|admin|consent|partner|sandbox|production|privacy|data.?cent|multi-?dc|region|token/gi;
+/* Pages like these answer the questions that matter, so a few are opened even if the agent passes them by. */
+const MUST = /multi-?dc|data.?cent|app.?review|approv|verif|publish|submission|submit|distribut|rate.?limit|token.?limit|marketplace.*(guide|require|review)/i;
 /* Long pages are cut to the parts about approval. */
 export function focus(text, max = 12000) {
   if (text.length <= max) return text;
@@ -74,6 +83,7 @@ async function open(url) {
   try { r = await get(u); if (r) p = readable(r.body, r.url); } catch {}
   /* Some docs only appear after scripts run. A public reader returns their text. */
   if (!p || p.text.length < 700) { try { const j = await get("https://r.jina.ai/" + u, { "x-return-format": "markdown" }); if (j) { const q = readable(j.body, u); if (q.text.length > (p?.text.length || 300) && !/^(Title: )?.{0,80}(404|not found|access denied|just a moment)/i.test(q.text)) p = q; } } catch {} }
+  if (p && /\b404\b|not found|(does ?n.t|does not) exist|can.t be found|access denied/i.test(p.title + " " + p.text.slice(0, 160))) return null;
   return p && p.text.length > 300 ? { url: u, ...p } : null;
 }
 
@@ -94,14 +104,27 @@ export async function investigate(app, ai, say, { openPage = open, ask = think }
   for (let round = 0; round < 2 && pages.size < 14; round++) {
     const links = found().slice(0, 140); if (!links.length) break;
     const more = E.parse(await ask(ai, E.morePages(app, opened(), links), true));
-    const pick = (Array.isArray(more.pick) ? more.pick : []).map(n => links[Number(n) - 1]?.u).filter(Boolean); if (!pick.length) break;
-    await visit(pick);
+    const pick = (Array.isArray(more.pick) ? more.pick : []).map(n => links[Number(n) - 1]?.u).filter(Boolean).slice(0, 6), must = links.map(l => l.u).filter(u => MUST.test(u) && !pick.includes(u)).slice(0, 3);
+    if (!pick.length && !must.length) break;
+    await visit([...pick, ...must]);
   }
   if (!pages.size) throw new Error("None of this app's developer pages could be opened. Try its website address.");
-  const read = [...pages.values()].slice(0, 20).map(p => ({ url: p.url, title: p.title, text: focus(p.text) }));
+  const read = [...pages.values()].slice(0, 20).map((p, i) => ({ id: "p" + (i + 1), url: p.url, title: p.title, text: focus(p.text) }));
   say({ t: "step", n: 1 });
-  const v = E.validate(E.parse(await ask(ai, E.research(app, read))), read.map(p => p.url), Object.fromEntries([...pages.values()].map(p => [p.url, p.text])));
-  if (!v.guide) throw new Error(v.errors.join(" "));
+  /* The agent cites a page by its number. Code fills in the title and address, so a source can't be invented or lost. */
+  const texts = Object.fromEntries([...pages.values()].map(p => [p.url, p.text])), prompt = E.research(app, read);
+  const check = answer => {
+    let raw; try { raw = E.parse(answer); } catch (e) { return { errors: [e.message] }; }
+    if (raw.none) throw new Error(String(raw.reason || "This app doesn't seem to offer OAuth.").slice(0, 240));
+    const used = new Set(), id = s => { const m = /p?(\d+)/i.exec(String(Array.isArray(s) ? s[0] : s ?? "")), p = m && read[m[1] - 1]; if (p) used.add(p.id); return p ? p.id : ""; };
+    const walk = o => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === "object") { if ("s" in o) o.s = id(o.s); Object.values(o).forEach(walk); } };
+    delete raw.sources; walk(raw);
+    raw.sources = read.filter(p => used.has(p.id)).map(p => ({ id: p.id, t: p.title, u: p.url }));
+    return E.validate(raw, read.map(p => p.url), texts);
+  };
+  const draft = await ask(ai, prompt); let v = check(draft);
+  if (!v.guide) v = check(await ask(ai, `${prompt}\n\nYour last answer was refused: ${v.errors.join(" ")} Fix that and send the whole JSON object again.`));
+  if (!v.guide) throw new Error("The draft broke our rules twice, so it isn't shown. " + v.errors.join(" "));
   say({ t: "guide", guide: v.guide, notes: v.notes }); say({ t: "step", n: 2 });
   const list = E.claims(v.guide), cited = new Set(list.map(c => c.url));
   try { say({ t: "checks", checks: E.readChecks(E.parse(await ask(ai, E.recheck(list, read.filter(p => cited.has(p.url))))), list) }); }
@@ -117,6 +140,7 @@ export default async function handler(req, res) {
   if (!allowed(ip)) return res.status(429).json({ error: "You've reached the hourly limit. Try again later." });
   res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" });
   const say = o => res.write(JSON.stringify(o) + "\n");
+  ai.until = Date.now() + 285000;
   try { await investigate(app, ai, say); } catch (e) { console.error("run", app, e.message); say({ t: "error", message: e.message.slice(0, 300) }); }
   res.end();
 }
