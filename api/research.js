@@ -28,7 +28,7 @@ async function call(ai, model, prompt, level, signal) {
 }
 async function think(ai, prompt, quick) {
   const all = ai.models.map(m => m.trim()), good = all.length > 1 ? all.slice(0, -1) : all, small = all.slice(-1), busy = ai.busy ||= new Set(), dead = ai.dead ||= new Set();
-  const calm = [...good].sort((x, y) => busy.has(x) - busy.has(y)), line = (quick ? [...small, ...calm, ...small] : [...calm, "wait", ...calm, "wait", ...calm.slice(0, 2), ...small]);
+  const calm = [...good].sort((x, y) => busy.has(x) - busy.has(y)), line = (quick === "best" ? [...calm.slice(0, 2), ...small, ...calm.slice(2)] : quick ? [...small, ...calm, ...small] : [...calm, "wait", ...calm, "wait", ...calm.slice(0, 2), ...small]);
   let last = 0, open = 0, done = false, stop = new AbortController(), wake = () => {};
   const text = await new Promise(async resolve => {
     const run = async model => {
@@ -80,6 +80,7 @@ export function readable(body, url) {
 const KEY = /oauth|redirect|callback|scope|permission|review|approv|verif|submit|submission|publish|listing|marketplace|app ?store|install|limit|quota|business days|weeks|audit|security|admin|consent|partner|sandbox|production|privacy|data.?cent|multi-?dc|region|token/gi;
 /* Pages like these answer the questions that matter, so a few are opened even if the agent passes them by. */
 const MUST = /multi-?dc|data.?cent|how-long|review-(time|process|guide)|app-?(review|submission|approval)|approv|verif|publish|submission|submit|distribut|rate.?limit|token.?limit|marketplace.*(guide|require|review)/i;
+const SETUP = /oauth|client-?(id|registration)|(register|create|build|new)[^/]*-?(app|client|oauth)|redirect|scopes?\b|authenticat|authoriz/i;
 /* Long pages are cut to the parts about approval. */
 export function focus(text, max = 12000) {
   if (text.length <= max) return text;
@@ -110,28 +111,33 @@ async function sitemap(host) {
 /* ---------- the agent ---------- */
 export async function investigate(app, ai, say, { openPage = open, ask = think, listPages = sitemap } = {}) {
   const pages = new Map(), tried = new Set();
-  const visit = async list => { const key = u => u.replace(/[?#].*$/, "").replace(/^https:\/\/www\./, "https://").replace(/\/$/, ""), fresh = []; for (const u of list.map(safe)) if (u && fresh.length < 9 && !tried.has(key(u))) { tried.add(key(u)); tried.add(u); fresh.push(u); } await Promise.all(fresh.map(async u => { const p = await openPage(u); if (p) pages.set(p.url, p); else console.log("closed", u); say({ t: "open", url: u, ok: !!p }); })); };
+  const visit = async list => { const key = u => u.replace(/[?#].*$/, "").replace(/^https:\/\/www\./, "https://").replace(/\/$/, ""), fresh = []; for (const u of list.map(safe)) if (u && fresh.length < 12 && !tried.has(key(u))) { tried.add(key(u)); tried.add(u); fresh.push(u); } await Promise.all(fresh.map(async u => { const p = await openPage(u); if (p) pages.set(p.url, p); else console.log("closed", u); say({ t: "open", url: u, ok: !!p }); })); };
   say({ t: "step", n: 0 });
-  const plan = E.parse(await ask(ai, E.planPages(app), true));
+  const plan = E.parse(await ask(ai, E.planPages(app), "best"));
   if (plan.none) throw new Error(String(plan.reason || "I couldn't tell which app that is. Try its website.").slice(0, 200));
   const site = String(plan.site || "").replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, "");
-  await visit([...(Array.isArray(plan.urls) ? plan.urls : []).slice(0, 7), ...(site ? [`https://developers.${root(site)}/`, `https://docs.${root(site)}/llms.txt`] : [])]);
+  await visit([...(Array.isArray(plan.urls) ? plan.urls : []).slice(0, 9), ...(site ? [`https://developers.${root(site)}/`, `https://docs.${root(site)}/llms.txt`] : [])]);
+  /* A guessed address often has the right folder and the wrong last word, so go up a level the way a person would. */
+  const up = [...tried].filter(u => /^https:.*\/.+\/.+/.test(u) && ![...pages.keys()].some(p => p.startsWith(u))).flatMap(u => { const x = new URL(u), seg = x.pathname.split("/").filter(Boolean), out = []; for (let n = seg.length - 1; n > 0 && out.length < 6; n--) { const dir = x.origin + "/" + seg.slice(0, n).join("/"); if (SETUP.test(dir) || MUST.test(dir) || /doc|develop/i.test(dir)) out.push(dir + "/", ...(/\.html?$/.test(x.pathname) ? [dir + ".html"] : [])); } return out; });
+  if (up.length) await visit(up);
   if (!pages.size && site) await visit([`https://${site}/`, `https://www.${site}/developers`, `https://help.${root(site)}/`]);
   /* Only the provider's own links, best match first. The agent picks from these by number, so it can't invent an address. */
   const homes = new Set([site, ...[...pages.keys()].map(u => new URL(u).hostname)].filter(Boolean).map(root));
   const hosts = [...new Set([...pages.keys()].map(u => new URL(u).hostname).filter(h => homes.has(root(h)) && /^(dev|doc|api|help|support|partner)/.test(h)).concat(site ? ["developers." + root(site)] : []))].slice(0, 4);
   const listed = (await Promise.all(hosts.map(listPages))).flat().slice(0, 20000).map(u => ({ u, t: (new URL(u).pathname.split("/").filter(Boolean).pop() || "").replace(/[-_]/g, " ").slice(0, 80) }));
-  const found = () => { const m = new Map(); for (const p of [...pages.values(), { links: listed }]) for (const l of p.links) { const x = new URL(l.u), n = new Set((l.u + " " + l.t).toLowerCase().match(KEY) || []).size; if (n && !tried.has(l.u) && !m.has(l.u) && homes.has(root(x.hostname)) && !FORUM.test(l.u) && !/\/(de|fr|es|ja|jp|ko|zh|pt|it|nl|ru|tr|pl|sv|id|ar|vi|th)([-_][a-z]{2,4})?\//i.test(x.pathname) && !/\.(pdf|zip|png|jpe?g|svg|mp4)$/i.test(x.pathname)) m.set(l.u, { u: l.u, t: l.t, n: n + (MUST.test(l.u) ? 2 : 0) + (/how-long|app-?(review|submission|approval)|multi-?dc/i.test(l.u) ? 3 : 0) }); } return [...m.values()].sort((a, b) => b.n - a.n); };
+  const found = () => { const m = new Map(); for (const p of [...pages.values(), { links: listed }]) for (const l of p.links) { const x = new URL(l.u), n = new Set((l.u + " " + l.t).toLowerCase().match(KEY) || []).size; if (n && !tried.has(l.u) && !m.has(l.u) && homes.has(root(x.hostname)) && !FORUM.test(l.u) && !/\/(de|fr|es|ja|jp|ko|zh|pt|it|nl|ru|tr|pl|sv|id|ar|vi|th)([-_][a-z]{2,4})?\//i.test(x.pathname) && !/\.(pdf|zip|png|jpe?g|svg|mp4)$/i.test(x.pathname)) m.set(l.u, { u: l.u, t: l.t, n: n + (MUST.test(l.u) || SETUP.test(l.u) ? 2 : 0) + (/how-long|app-?(review|submission|approval)|multi-?dc/i.test(l.u) ? 3 : 0) }); } return [...m.values()].sort((a, b) => b.n - a.n); };
   const opened = () => [...pages.values()].map(p => ({ url: p.url, title: p.title }));
-  for (let round = 0; round < 2 && pages.size < 14; round++) {
+  for (let round = 0; round < 2 && pages.size < 16; round++) {
     const links = found().slice(0, 140); if (!links.length) break;
     const more = E.parse(await ask(ai, E.morePages(app, opened(), links), true));
-    const pick = (Array.isArray(more.pick) ? more.pick : []).map(n => links[Number(n) - 1]?.u).filter(Boolean).slice(0, 6), must = links.map(l => l.u).filter(u => MUST.test(u) && !pick.includes(u)).slice(0, 3);
+    const pick = (Array.isArray(more.pick) ? more.pick : []).map(n => links[Number(n) - 1]?.u).filter(Boolean).slice(0, 6), rest = links.map(l => l.u).filter(u => !pick.includes(u)), must = [...new Set([...rest.filter(u => SETUP.test(u)).slice(0, 3), ...rest.filter(u => MUST.test(u)).slice(0, 3)])];
     if (!pick.length && !must.length) break;
     await visit([...pick, ...must]);
   }
   if (!pages.size) throw new Error("None of this app's developer pages could be opened. Try its website address.");
-  const read = [...pages.values()].slice(0, 20).map((p, i) => ({ id: "p" + (i + 1), url: p.url, title: p.title, text: focus(p.text) }));
+  /* Pages about OAuth and approval go first, in case there are too many to read. */
+  const weight = p => (SETUP.test(p.url) ? 2 : 0) + (MUST.test(p.url) ? 2 : 0) + (/oauth/i.test(p.text) ? 1 : 0) + (/redirect/i.test(p.text) ? 1 : 0);
+  const read = [...pages.values()].sort((a, b) => weight(b) - weight(a)).slice(0, 20).map((p, i) => ({ id: "p" + (i + 1), url: p.url, title: p.title, text: focus(p.text) }));
   say({ t: "step", n: 1 });
   /* The agent cites a page by its number. Code fills in the title and address, so a source can't be invented or lost. */
   const texts = Object.fromEntries([...pages.values()].map(p => [p.url, p.text])), prompt = E.research(app, read);
