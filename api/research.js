@@ -15,10 +15,10 @@ export function access(oidc) {
   if (gate) return { kind: "claude", url: "https://ai-gateway.vercel.sh/v1/messages", auth: { authorization: `Bearer ${gate}` }, models: [v.RESEARCH_MODEL || "anthropic/claude-sonnet-5.6"] };
   return null;
 }
-/* Free models are often busy, so each call goes down a line of them. The last one is small:
-   quick jobs may use it at once, writing waits for a better one first. */
-async function call(ai, model, prompt, level, ms) {
-  const post = (url, headers, body) => fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+/* Free models are often busy or slow, so each call goes down a line of them. If one stalls, the next starts
+   beside it and the first answer wins. The last model is small: it does quick jobs, and writes only if the rest fail. */
+async function call(ai, model, prompt, level, signal) {
+  const post = (url, headers, body) => fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal });
   const r = ai.kind === "gemini"
     ? await post(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { "x-goog-api-key": ai.key }, { contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", maxOutputTokens: 24000, thinkingConfig: { thinkingLevel: level } } })
     : await post(ai.url, { ...ai.auth, "anthropic-version": "2023-06-01" }, { model, max_tokens: 12000, messages: [{ role: "user", content: prompt }] });
@@ -27,18 +27,28 @@ async function call(ai, model, prompt, level, ms) {
   return { status: 200, text: ai.kind === "gemini" ? (d.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("") : d.content.filter(b => b.type === "text").map(b => b.text).join("") };
 }
 async function think(ai, prompt, quick) {
-  const all = ai.models.map(m => m.trim()), good = all.length > 1 ? all.slice(0, -1) : all, wait = "wait", busy = ai.busy ||= new Set(), fresh = good.filter(m => !busy.has(m));
-  const line = quick ? [...fresh, ...all.slice(-1), wait, ...good] : [...fresh, ...good.filter(m => busy.has(m)), wait, ...good, wait, ...good.slice(0, 2), ...all.slice(-1)];
-  let last = 0;
-  for (const model of line) {
-    if (model === wait) { await new Promise(r => setTimeout(r, ai.pause ?? 6000)); continue; }
-    if (busy.has(model + "!")) continue;
-    const left = (ai.until || Infinity) - Date.now(); if (left < 8000) break;
-    let r; try { r = await call(ai, model, prompt, quick ? "low" : "medium", Math.min(quick ? 40000 : 90000, left)); } catch (e) { console.error("model", model, e.name); r = { status: 504 }; }
-    if (r.text) { busy.delete(model); console.log("used", model, quick ? "quick" : "full"); return r.text; }
-    last = r.status; busy.add(model);
-    if ([400, 401, 402, 403, 404, 429].includes(last)) busy.add(model + "!");
-  }
+  const all = ai.models.map(m => m.trim()), good = all.length > 1 ? all.slice(0, -1) : all, small = all.slice(-1), busy = ai.busy ||= new Set(), dead = ai.dead ||= new Set();
+  const calm = [...good].sort((x, y) => busy.has(x) - busy.has(y)), line = (quick ? [...small, ...calm, ...small] : [...calm, "wait", ...calm, "wait", ...calm.slice(0, 2), ...small]);
+  let last = 0, open = 0, done = false, stop = new AbortController(), wake = () => {};
+  const text = await new Promise(async resolve => {
+    const run = async model => {
+      open++; const left = (ai.until || Infinity) - Date.now();
+      try { const r = await call(ai, model, prompt, quick ? "low" : "medium", AbortSignal.any([stop.signal, AbortSignal.timeout(Math.max(1000, Math.min(quick ? 30000 : 100000, left)))]));
+        if (r.text) { busy.delete(model); if (!done) { done = true; console.log("used", model, quick ? "quick" : "full"); resolve(r.text); } }
+        else { last = r.status; busy.add(model); if ([400, 401, 402, 403, 404, 429].includes(last)) dead.add(model); } }
+      catch (e) { if (!done) { console.error("model", model, e.name); last = 504; busy.add(model); } }
+      open--; wake();
+    };
+    for (const model of line) {
+      if (done || (ai.until || Infinity) - Date.now() < 8000) break;
+      if (model === "wait") { if (all.some(m => !dead.has(m)) && !open) await new Promise(f => setTimeout(f, ai.pause ?? 6000)); continue; }
+      if (dead.has(model)) continue;
+      run(model); await new Promise(f => { wake = f; setTimeout(f, quick ? 9000 : 28000); });
+    }
+    while (open && !done) await new Promise(f => { wake = f; });
+    resolve("");
+  });
+  stop.abort(); if (text) return text;
   throw new Error(last === 429 || last === 402 ? "This demo has used up its free research for now. Try again later. The eight guides still work." : "Google's free AI models are busy right now. Try again in a minute. The eight guides still work.");
 }
 
@@ -62,14 +72,14 @@ const decode = s => s.replace(/&nbsp;|&#160;/g, " ").replace(/&lt;/g, "<").repla
 export function readable(body, url) {
   const links = [], add = (href, t) => { try { const u = safe(new URL(decode(href), url).href); if (u) links.push({ u, t: decode(t.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 90) }); } catch {} };
   for (const m of body.matchAll(/<a\b[^>]*?href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) add(m[1], m[2]);
-  for (const m of body.matchAll(/\[([^\]\n]{2,120})\]\((https?:[^)\s]+)\)/g)) add(m[2], m[1]);
+  for (const m of body.matchAll(/\[([^\]\n]{2,120})\]\(((?:https?:|\/)[^)\s]+)\)/g)) add(m[2], m[1]);
   const title = decode((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(body)?.[1] || /^#\s+(.+)$/m.exec(body)?.[1] || "").replace(/\s+/g, " ").trim()).slice(0, 110);
   const text = decode(body.replace(/<(script|style|svg|noscript|template)\b[\s\S]*?<\/\1>/gi, " ").replace(/<\/(p|li|h\d|tr|div|section)>|<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ")).replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
   return { title, text, links };
 }
 const KEY = /oauth|redirect|callback|scope|permission|review|approv|verif|submit|submission|publish|listing|marketplace|app ?store|install|limit|quota|business days|weeks|audit|security|admin|consent|partner|sandbox|production|privacy|data.?cent|multi-?dc|region|token/gi;
 /* Pages like these answer the questions that matter, so a few are opened even if the agent passes them by. */
-const MUST = /multi-?dc|data.?cent|app.?review|approv|verif|publish|submission|submit|distribut|rate.?limit|token.?limit|marketplace.*(guide|require|review)/i;
+const MUST = /multi-?dc|data.?cent|how-long|review-(time|process|guide)|app-?(review|submission|approval)|approv|verif|publish|submission|submit|distribut|rate.?limit|token.?limit|marketplace.*(guide|require|review)/i;
 /* Long pages are cut to the parts about approval. */
 export function focus(text, max = 12000) {
   if (text.length <= max) return text;
@@ -81,16 +91,24 @@ async function open(url) {
   const u = safe(url); if (!u) return null;
   let r = null, p = null;
   try { r = await get(u); if (r) p = readable(r.body, r.url); } catch {}
-  /* Some docs only appear after scripts run. A public reader returns their text. */
+  /* Some docs only appear after scripts run. Many sites also serve plain text at the same address plus .md. If not, a public reader returns it. */
+  if (!p || p.text.length < 700) { try { const j = await get(u.replace(/[?#].*$/, "").replace(/\/$/, "") + ".md"); if (j && !/<html/i.test(j.body.slice(0, 500))) { const q = readable(j.body, u); if (q.text.length > (p?.text.length || 300)) p = q; } } catch {} }
   if (!p || p.text.length < 700) { try { const j = await get("https://r.jina.ai/" + u, { "x-return-format": "markdown" }); if (j) { const q = readable(j.body, u); if (q.text.length > (p?.text.length || 300) && !/^(Title: )?.{0,80}(404|not found|access denied|just a moment)/i.test(q.text)) p = q; } } catch {} }
   if (p && /\b404\b|not found|(does ?n.t|does not) exist|can.t be found|access denied/i.test(p.title + " " + p.text.slice(0, 160))) return null;
   return p && p.text.length > 300 ? { url: u, ...p } : null;
 }
 
+/* A provider's sitemap lists its real pages, including the blog posts and help articles its docs don't link to. */
+async function sitemap(host) {
+  const locs = async u => { try { const r = await get(u); return r ? [...r.body.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)/g)].map(m => decode(m[1])) : []; } catch { return []; } };
+  const top = await locs(`https://${host}/sitemap.xml`), maps = top.filter(u => /\.xml(\.gz)?($|\?)/.test(u) && !/\.gz/.test(u)).sort((a, b) => /doc|dev|help|blog|guide|en/i.test(b) - /doc|dev|help|blog|guide|en/i.test(a)).slice(0, 4);
+  return [...top.filter(u => !/\.xml/.test(u)), ...(await Promise.all(maps.map(locs))).flat()].map(safe).filter(Boolean);
+}
+
 /* ---------- the agent ---------- */
-export async function investigate(app, ai, say, { openPage = open, ask = think } = {}) {
+export async function investigate(app, ai, say, { openPage = open, ask = think, listPages = sitemap } = {}) {
   const pages = new Map(), tried = new Set();
-  const visit = async list => { const key = u => u.replace(/[?#].*$/, "").replace(/^https:\/\/www\./, "https://").replace(/\/$/, ""), fresh = []; for (const u of list.map(safe)) if (u && fresh.length < 9 && !tried.has(key(u))) { tried.add(key(u)); tried.add(u); fresh.push(u); } await Promise.all(fresh.map(async u => { const p = await openPage(u); if (p) pages.set(p.url, p); say({ t: "open", url: u, ok: !!p }); })); };
+  const visit = async list => { const key = u => u.replace(/[?#].*$/, "").replace(/^https:\/\/www\./, "https://").replace(/\/$/, ""), fresh = []; for (const u of list.map(safe)) if (u && fresh.length < 9 && !tried.has(key(u))) { tried.add(key(u)); tried.add(u); fresh.push(u); } await Promise.all(fresh.map(async u => { const p = await openPage(u); if (p) pages.set(p.url, p); else console.log("closed", u); say({ t: "open", url: u, ok: !!p }); })); };
   say({ t: "step", n: 0 });
   const plan = E.parse(await ask(ai, E.planPages(app), true));
   if (plan.none) throw new Error(String(plan.reason || "I couldn't tell which app that is. Try its website.").slice(0, 200));
@@ -99,7 +117,9 @@ export async function investigate(app, ai, say, { openPage = open, ask = think }
   if (!pages.size && site) await visit([`https://${site}/`, `https://www.${site}/developers`, `https://help.${root(site)}/`]);
   /* Only the provider's own links, best match first. The agent picks from these by number, so it can't invent an address. */
   const homes = new Set([site, ...[...pages.keys()].map(u => new URL(u).hostname)].filter(Boolean).map(root));
-  const found = () => { const m = new Map(); for (const p of pages.values()) for (const l of p.links) { const x = new URL(l.u), n = new Set((l.u + " " + l.t).toLowerCase().match(KEY) || []).size; if (n && !tried.has(l.u) && !m.has(l.u) && homes.has(root(x.hostname)) && !/\/(de|fr|es|ja|jp|ko|zh|pt|it|nl|ru|tr|pl|sv|id|ar|vi|th)([-_][a-z]{2,4})?\//i.test(x.pathname) && !/\.(pdf|zip|png|jpe?g|svg|mp4)$/i.test(x.pathname)) m.set(l.u, { u: l.u, t: l.t, n }); } return [...m.values()].sort((a, b) => b.n - a.n); };
+  const hosts = [...new Set([...pages.keys()].map(u => new URL(u).hostname).filter(h => homes.has(root(h)) && /^(dev|doc|api|help|support|partner)/.test(h)).concat(site ? ["developers." + root(site)] : []))].slice(0, 4);
+  const listed = (await Promise.all(hosts.map(listPages))).flat().slice(0, 20000).map(u => ({ u, t: decodeURIComponent(new URL(u).pathname.split("/").filter(Boolean).pop() || "").replace(/[-_]/g, " ").slice(0, 80) }));
+  const found = () => { const m = new Map(); for (const p of [...pages.values(), { links: listed }]) for (const l of p.links) { const x = new URL(l.u), n = new Set((l.u + " " + l.t).toLowerCase().match(KEY) || []).size; if (n && !tried.has(l.u) && !m.has(l.u) && homes.has(root(x.hostname)) && !/\/(de|fr|es|ja|jp|ko|zh|pt|it|nl|ru|tr|pl|sv|id|ar|vi|th)([-_][a-z]{2,4})?\//i.test(x.pathname) && !/\.(pdf|zip|png|jpe?g|svg|mp4)$/i.test(x.pathname)) m.set(l.u, { u: l.u, t: l.t, n: n + (MUST.test(l.u) ? 2 : 0) + (/how-long|app-?(review|submission|approval)|multi-?dc/i.test(l.u) ? 3 : 0) }); } return [...m.values()].sort((a, b) => b.n - a.n); };
   const opened = () => [...pages.values()].map(p => ({ url: p.url, title: p.title }));
   for (let round = 0; round < 2 && pages.size < 14; round++) {
     const links = found().slice(0, 140); if (!links.length) break;
@@ -126,6 +146,7 @@ export async function investigate(app, ai, say, { openPage = open, ask = think }
   if (!v.guide) v = check(await ask(ai, `${prompt}\n\nYour last answer was refused: ${v.errors.join(" ")} Fix that and send the whole JSON object again.`));
   if (!v.guide) throw new Error("The draft broke our rules twice, so it isn't shown. " + v.errors.join(" "));
   say({ t: "guide", guide: v.guide, notes: v.notes }); say({ t: "step", n: 2 });
+  if (ai.until) ai.until = Math.min(ai.until, Date.now() + 80000);
   const list = E.claims(v.guide), cited = new Set(list.map(c => c.url));
   try { say({ t: "checks", checks: E.readChecks(E.parse(await ask(ai, E.recheck(list, read.filter(p => cited.has(p.url))))), list) }); }
   catch (e) { console.error("check", e.message); say({ t: "checks", checks: null }); }
