@@ -7,7 +7,7 @@ const today = () => { const d = new Date(); return new Date(d.getFullYear(), d.g
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const from = s => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s || ""); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
 const nice = (d, y) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(y || d.getFullYear() !== today().getFullYear() ? { year: "numeric" } : {}) });
-const hrs = ([a, b]) => { const H = n => Math.round(n / 30) / 2, u = n => H(n) === 1 ? "hour" : "hours"; return b <= 60 ? `${a} to ${b} minutes` : a < 60 ? `${a} minutes to ${H(b)} ${u(b)}` : `${H(a)} to ${H(b)} hours`; };
+const hrs = ([a, b]) => { if (!b) return "Not estimated"; const H = n => Math.round(n / 30) / 2, u = n => H(n) === 1 ? "hour" : "hours"; return b <= 60 ? `${a} to ${b} minutes` : a < 60 ? `${a} minutes to ${H(b)} ${u(b)}` : `${H(a)} to ${H(b)} hours`; };
 const S = { launch: "", kind: "", q: "", app: "", run: null, drafts: store.get("drafts", {}), db: null, ai: undefined };
 { const l = from(store.get("launch", "")); S.launch = iso(l && l > today() ? l : E.addDays(today(), 70)); }
 const src = (g, id) => { const s = g.sources.find(x => x.id === id); return s ? ` <a class="src" target="_blank" rel="noopener" href="${h(s.u)}" title="${h(s.t)}">source</a>` : ""; };
@@ -99,6 +99,7 @@ async function live(app, r) {
     if (m.t === "open") { r.pages.push(m); pagesOut(); }
     else if (m.t === "step") { if (m.n === 1) tell(0, `Opened ${r.pages.filter(p => p.ok).length} pages.`); r.at = m.n; r.since = Date.now(); draw(); pagesOut(); }
     else if (m.t === "guide") { const v = E.validate(m.guide); if (!v.guide) throw { code: "bad", message: v.errors.join(" ") }; out.guide = v.guide; out.notes = m.notes.map(String); tell(1, out.notes.length ? out.notes.join(" ") : v.guide.jobs.some(j => j.stages.some(E.known)) ? "Every waiting time was found on the page it cites." : "The pages gave no waiting times, so the guide has none."); }
+    else if (m.t === "fix") { r.fix = `${m.n} of ${m.of} claims need work. Fixing them. `; tell(2, r.fix); }
     else if (m.t === "checks") out.checks = m.checks && E.readChecks({ checks: m.checks }, E.claims(out.guide));
     else if (m.t === "error") throw { code: "server", message: m.message };
   };
@@ -108,7 +109,7 @@ async function live(app, r) {
 }
 const pagesOut = () => { const el = document.getElementById("pages"); if (el) el.innerHTML = S.run.pages.filter(p => p.ok).map(p => `<li>${h(p.url.replace(/^https:\/\/(www\.)?/, "").slice(0, 90))}</li>`).join("") + (n => n ? `<li>${n} ${n === 1 ? "address" : "addresses"} didn't open</li>` : "")(S.run.pages.filter(p => !p.ok).length); };
 const WORDS = { not_granted: "You said no to using Claude here, so the research can't run. Reload the page to be asked again.", rate_limited: "Claude's usage limit was reached. Wait a while, then try again.", session_expired: "Sign in to Claude again, then retry.", refused: "Claude wouldn't research that name. Try the app's website instead.", sampling_disabled: "Claude isn't available in this view. Open the page on claude.ai, signed in, and try again.", nosearch: "Web search isn't available in this view, and a guide written from memory isn't safe to use. Open the page on claude.ai and try again." };
-const STEPS = SAMPLE ? ["Search the provider's own pages", "Check the guide against our rules", "Try to prove it wrong"] : ["Open the provider's own pages", "Write the guide and check every waiting time", "Try to prove it wrong"];
+const STEPS = SAMPLE ? ["Search the provider's own pages", "Check the guide against our rules", "Try to prove it wrong"] : ["Open the provider's own pages", "Write the guide and check every waiting time", "Try to prove it wrong, then fix it"];
 function runHTML() {
   const r = S.run;
   return `<div class="band"><div class="in"><h1 tabindex="-1">${r.test ? "Testing on " : "Researching "}${h(r.app)}</h1><p>This takes a few minutes. Keep this page open.</p><ol class="run">${STEPS.map((s, i) => `<li class="${i < r.at ? "ok" : i === r.at ? (r.err ? "bad" : "on") : "wait"}"><i></i><div><b>${s}</b><div class="small" id="run${i}">${h(r.say[i] || "")}</div>${i ? "" : `<ul id="pages" class="pages"></ul>`}</div></li>`).join("")}</ol>${r.err ? `<div class="flag"><p><b>No guide this time.</b> ${h(r.err)}</p></div>${askHTML(r.app)}` : `<button data-stop>Stop</button>`}</div></div>`;
@@ -119,7 +120,7 @@ async function start(app, test) {
   app = E.cleanApp(app); if (!app || (S.run && !S.run.err)) return;
   if (S.ai === undefined) await ready;
   const ctl = new AbortController(), r = S.run = { app, test, at: 0, say: [], pages: [], ctl }, t0 = Date.now();
-  const tick = setInterval(() => { if (S.run === r && !r.err && (!SAMPLE || r.at !== 1)) tell(r.at, `${!SAMPLE ? "" : r.words ? "Writing the answer. " : "Searching. "}${Math.round((Date.now() - r.since) / 1000)} seconds so far.`); }, 1000);
+  const tick = setInterval(() => { if (S.run === r && !r.err && (!SAMPLE || r.at !== 1)) tell(r.at, `${!SAMPLE ? (r.at === 2 && r.fix) || "" : r.words ? "Writing the answer. " : "Searching. "}${Math.round((Date.now() - r.since) / 1000)} seconds so far.`); }, 1000);
   r.since = t0; if (location.hash !== "#new") location.hash = "#new"; else draw(); window.scrollTo(0, 0);
   try {
     let v, checks = null, note = "";

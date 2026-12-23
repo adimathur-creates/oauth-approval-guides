@@ -1,5 +1,5 @@
 /* POST {app}. Streams one JSON object per line while it works:
-   {t:"open",url,ok}  {t:"step",n}  {t:"guide",guide,notes}  {t:"checks",checks}  {t:"error",message}
+   {t:"open",url,ok}  {t:"step",n}  {t:"guide",guide,notes}  {t:"fix",n,of}  {t:"checks",checks}  {t:"error",message}
    The agent picks pages, this code opens them, and the guide may only use what was opened.
    Prompts are built here, so nobody can use this as a free chatbot. */
 import "../public/engine.js";
@@ -98,6 +98,8 @@ async function open(url) {
   return p && p.text.length > 300 ? { url: u, ...p } : null;
 }
 
+/* Old forum threads are full of guesses, so they aren't used as sources. */
+const FORUM = /^https:\/\/[^/]*(forum|community|discuss)|\/(forum|community|t)\//i;
 /* A provider's sitemap lists its real pages, including the blog posts and help articles its docs don't link to. */
 async function sitemap(host) {
   const locs = async u => { try { const r = await get(u); return r ? [...r.body.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)/g)].map(m => decode(m[1])) : []; } catch { return []; } };
@@ -118,8 +120,8 @@ export async function investigate(app, ai, say, { openPage = open, ask = think, 
   /* Only the provider's own links, best match first. The agent picks from these by number, so it can't invent an address. */
   const homes = new Set([site, ...[...pages.keys()].map(u => new URL(u).hostname)].filter(Boolean).map(root));
   const hosts = [...new Set([...pages.keys()].map(u => new URL(u).hostname).filter(h => homes.has(root(h)) && /^(dev|doc|api|help|support|partner)/.test(h)).concat(site ? ["developers." + root(site)] : []))].slice(0, 4);
-  const listed = (await Promise.all(hosts.map(listPages))).flat().slice(0, 20000).map(u => ({ u, t: decodeURIComponent(new URL(u).pathname.split("/").filter(Boolean).pop() || "").replace(/[-_]/g, " ").slice(0, 80) }));
-  const found = () => { const m = new Map(); for (const p of [...pages.values(), { links: listed }]) for (const l of p.links) { const x = new URL(l.u), n = new Set((l.u + " " + l.t).toLowerCase().match(KEY) || []).size; if (n && !tried.has(l.u) && !m.has(l.u) && homes.has(root(x.hostname)) && !/\/(de|fr|es|ja|jp|ko|zh|pt|it|nl|ru|tr|pl|sv|id|ar|vi|th)([-_][a-z]{2,4})?\//i.test(x.pathname) && !/\.(pdf|zip|png|jpe?g|svg|mp4)$/i.test(x.pathname)) m.set(l.u, { u: l.u, t: l.t, n: n + (MUST.test(l.u) ? 2 : 0) + (/how-long|app-?(review|submission|approval)|multi-?dc/i.test(l.u) ? 3 : 0) }); } return [...m.values()].sort((a, b) => b.n - a.n); };
+  const listed = (await Promise.all(hosts.map(listPages))).flat().slice(0, 20000).map(u => ({ u, t: (new URL(u).pathname.split("/").filter(Boolean).pop() || "").replace(/[-_]/g, " ").slice(0, 80) }));
+  const found = () => { const m = new Map(); for (const p of [...pages.values(), { links: listed }]) for (const l of p.links) { const x = new URL(l.u), n = new Set((l.u + " " + l.t).toLowerCase().match(KEY) || []).size; if (n && !tried.has(l.u) && !m.has(l.u) && homes.has(root(x.hostname)) && !FORUM.test(l.u) && !/\/(de|fr|es|ja|jp|ko|zh|pt|it|nl|ru|tr|pl|sv|id|ar|vi|th)([-_][a-z]{2,4})?\//i.test(x.pathname) && !/\.(pdf|zip|png|jpe?g|svg|mp4)$/i.test(x.pathname)) m.set(l.u, { u: l.u, t: l.t, n: n + (MUST.test(l.u) ? 2 : 0) + (/how-long|app-?(review|submission|approval)|multi-?dc/i.test(l.u) ? 3 : 0) }); } return [...m.values()].sort((a, b) => b.n - a.n); };
   const opened = () => [...pages.values()].map(p => ({ url: p.url, title: p.title }));
   for (let round = 0; round < 2 && pages.size < 14; round++) {
     const links = found().slice(0, 140); if (!links.length) break;
@@ -145,11 +147,20 @@ export async function investigate(app, ai, say, { openPage = open, ask = think, 
   const draft = await ask(ai, prompt); let v = check(draft);
   if (!v.guide) v = check(await ask(ai, `${prompt}\n\nYour last answer was refused: ${v.errors.join(" ")} Fix that and send the whole JSON object again.`));
   if (!v.guide) throw new Error("The draft broke our rules twice, so it isn't shown. " + v.errors.join(" "));
+  const verify = async g => { const list = E.claims(g), cited = new Set(list.map(c => c.url)); return E.readChecks(E.parse(await ask(ai, E.recheck(list, read.filter(p => cited.has(p.url))))), list); };
+  const end = ai.until, room = () => (end || Infinity) - Date.now(), within = ms => { if (end) ai.until = Math.min(end, Date.now() + ms); };
   say({ t: "guide", guide: v.guide, notes: v.notes }); say({ t: "step", n: 2 });
-  if (ai.until) ai.until = Math.min(ai.until, Date.now() + 80000);
-  const list = E.claims(v.guide), cited = new Set(list.map(c => c.url));
-  try { say({ t: "checks", checks: E.readChecks(E.parse(await ask(ai, E.recheck(list, read.filter(p => cited.has(p.url))))), list) }); }
-  catch (e) { console.error("check", e.message); say({ t: "checks", checks: null }); }
+  let checks = null; within(70000); try { checks = await verify(v.guide); } catch (e) { console.error("check", e.message); }
+  /* What the check disputes or can't find goes back to be fixed, then the new version is checked too. */
+  const weak = c => c.filter(x => x.verdict !== "supported").length, bad = checks ? weak(checks) : 0;
+  if (bad && room() > 75000) {
+    say({ t: "fix", n: bad, of: checks.length });
+    try {
+      within(room() - 35000); const w = check(await ask(ai, `${prompt}\n\n${E.revise(v.guide, checks)}`));
+      if (w.guide) { within(60000); const again = await verify(w.guide); if (weak(again) / again.length <= bad / checks.length) { say({ t: "guide", guide: w.guide, notes: [...w.notes, `The second check questioned ${bad} of ${checks.length} claims in the first draft. The agent corrected or removed them, and this version was checked again.`] }); checks = again; } }
+    } catch (e) { console.error("fix", e.message); }
+  }
+  say({ t: "checks", checks });
 }
 
 export default async function handler(req, res) {
