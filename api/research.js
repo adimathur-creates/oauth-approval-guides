@@ -90,7 +90,7 @@ async function open(url) {
 /* ---------- the agent ---------- */
 export async function investigate(app, ai, say, { openPage = open, ask = think } = {}) {
   const pages = new Map(), tried = new Set();
-  const visit = async list => { const fresh = [...new Set(list.map(safe).filter(Boolean))].filter(u => !tried.has(u)).slice(0, 9); await Promise.all(fresh.map(async u => { tried.add(u); const p = await openPage(u); if (p) pages.set(p.url, p); say({ t: "open", url: u, ok: !!p }); })); };
+  const visit = async list => { const key = u => u.replace(/[?#].*$/, "").replace(/^https:\/\/www\./, "https://").replace(/\/$/, ""), fresh = []; for (const u of list.map(safe)) if (u && fresh.length < 9 && !tried.has(key(u))) { tried.add(key(u)); tried.add(u); fresh.push(u); } await Promise.all(fresh.map(async u => { const p = await openPage(u); if (p) pages.set(p.url, p); say({ t: "open", url: u, ok: !!p }); })); };
   say({ t: "step", n: 0 });
   const plan = E.parse(await ask(ai, E.planPages(app), true));
   if (plan.none) throw new Error(String(plan.reason || "I couldn't tell which app that is. Try its website.").slice(0, 200));
