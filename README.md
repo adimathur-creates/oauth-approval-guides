@@ -21,8 +21,8 @@ Research can take a few minutes, so the function is allowed to run for 300 secon
 7. **One difficulty rule.** Easy: nobody approves. Medium: someone does. Hard: over six weeks, an audit, or a partnership.
 
 ## What was tested
-- Guidance against sources: 5 claims corrected, 3 blockers added, 3 questions still open. See "What was checked" in the app.
-- Setup: each provider's app page was opened with nobody signed in. Seven of eight stopped at sign-in. HubSpot gave no clear result.
+- Guidance against sources: 5 claims corrected, 4 blockers added, 3 questions still open. See "What was checked" in the app.
+- Setup: each provider's app page was opened with nobody signed in. Seven of eight stopped at sign-in. HubSpot gave no clear result. GitHub's form was then read while signed in, without submitting. It showed an expiring-token setting that Composio's guide doesn't mention and that becomes compulsory on 5 January 2027.
 - Code: `npm test`, and `python3 test/page.py` (needs Playwright and Chrome). The page tests use a stand-in for the AI.
 
 ## Limitations

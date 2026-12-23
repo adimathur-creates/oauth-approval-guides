@@ -263,27 +263,30 @@ globalThis.LIBRARY = [
       note: "GitHub generally prefers this kind of app, and it can run with no user present.", s: "t-dif" }
   ],
   split: {"agent": ["Compare the two kinds of app against your use case", "Write the note to the organisation owner", "Work out the fewest permissions you need"], "you": ["Sign in and register the app", "Copy the secret into Composio yourself", "Get the customer's owner to approve it"]},
-  tried: [{"t": "Opened GitHub's new OAuth app form without signing in", "r": "Stopped at sign-in."}],
+  tried: [{"t": "Opened GitHub's new OAuth app form without signing in", "r": "Stopped at sign-in."}, {"t": "Opened the same form signed in, and read every field without submitting", "r": "Two settings aren't in Composio's GitHub guide: up to 10 redirect addresses, and tokens that expire, ticked by default. The second one becomes compulsory for new apps on 5 January 2027."}],
   steps: [
     { t: "Choose the kind of app first", d: "Acting for a person who is present: OAuth app. Running alone on certain repositories: GitHub App. Changing later means everyone reconnects.", who: "You", min: [10, 20], s: "t-dif" },
     { t: "Register it under your organisation, not your own account", d: "If it belongs to one engineer, it leaves when they do.", who: "You", min: [5, 10] },
     { t: "Add Composio's redirect address and copy the credentials back", d: "Composio's GitHub guide shows each click for an OAuth app.", who: "You", min: [5, 10], s: "c-git" },
+    { t: "Leave \"Expire user access tokens\" on", d: "It's already ticked. Sign-ins last eight hours and renew in the background. For apps registered from 5 January 2027, GitHub removes the choice. Connect a test account and check that it still works the next day.", who: "You", min: [5, 15], s: "t-exp" },
     { t: "Test with a repository that belongs to an organisation", d: "Your own repositories will work at once and hide the problem your customers will hit.", who: "You", min: [10, 20], s: "t-org" },
     { t: "Send the owner note before the user connects", d: "Members can request approval, and owners get notified. A note explaining why makes a yes more likely.", who: "Customer's admin", min: [5, 10], s: "t-org" }
   ],
   blockers: [
     { q: "The user connected, but company repositories are missing", why: "The organisation restricts OAuth apps and an owner hasn't approved yours.", do: "Have the user request approval, then send the note below to an owner.", s: "t-org" },
+    { q: "The connection works, then dies later the same day", why: "New apps give tokens that last eight hours. If nothing renews them, the connection stops.", do: "Reconnect one account and test it again after eight hours. If it dies again, the token isn't being renewed, so raise it with Composio.", s: "t-exp" },
     { q: "The security team says the access is too wide", why: "An OAuth app with the repo scope reaches everything that user can reach.", do: "Offer a GitHub App limited to named repositories. Confirm your Composio setup supports it first.", s: "t-dif" },
     { q: "The agent runs out of requests", why: "OAuth apps share the user's own limit of 5,000 requests an hour.", do: "Cache what you've read and batch calls. For heavy use, a GitHub App's limit grows with its installs.", s: "t-dif" }
   ],
   message: { to: "An owner of your customer's GitHub organisation", text: "Hi [name],\n\n[Colleague] has asked to use [app] with [organisation]'s repositories. GitHub blocks outside apps until an owner approves them, so there should be a request waiting for you in your organisation settings.\n\nIt will act as [colleague], so it can only reach what they can already reach.\nIt asks for: [scopes]\nWe use it to: [one sentence]\nWe [do / do not] store code. [Retention detail]\n\nIf you'd rather limit it to certain repositories, tell me which ones and I'll look at how we can do that." },
-  unknown: ["Whether Composio's GitHub toolkit accepts GitHub App credentials. Its docs describe OAuth apps only, so ask before you choose the second route."],
+  unknown: ["Whether Composio's GitHub toolkit accepts GitHub App credentials. Its docs describe OAuth apps only, so ask before you choose the second route.", "Whether Composio renews GitHub's eight-hour tokens without help. Its GitHub guide doesn't mention them, and we haven't tested it."],
   sources: [
     { id: "t-org", t: "GitHub: OAuth app access restrictions", u: "https://docs.github.com/en/organizations/managing-oauth-access-to-your-organizations-data/about-oauth-app-access-restrictions", seen: "23 Dec 2026" },
+    { id: "t-exp", t: "GitHub: new apps require expiring user tokens", u: "https://blog.github.com/changelog/2026-12-04-require-expiring-user-tokens-for-new-github-apps-and-oauth-apps-ga-ga/", seen: "24 Dec 2026" },
     { id: "t-dif", t: "GitHub: GitHub Apps and OAuth apps compared", u: "https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/differences-between-github-apps-and-oauth-apps", seen: "28 Oct 2026" },
     { id: "c-git", t: "Composio: GitHub OAuth guide", u: "https://composio.dev/auth/github", seen: "23 Dec 2026" }
   ],
-  facts: [ ["Organisation owners must approve OAuth apps", "owner|org(anization)? admin"], ["GitHub App or OAuth app is the main choice", "github app"], ["No provider review", "no (provider |github )?review|reviews nothing|(doesn't|does not) review|without (a |any )?review"] ]
+  facts: [ ["Organisation owners must approve OAuth apps", "owner|org(anization)? admin"], ["GitHub App or OAuth app is the main choice", "github app"], ["New apps give tokens that expire after eight hours", "(eight|8)[ -]?hours?|expiring (user )?(access )?token|tokens? (that )?expire"], ["No provider review", "no (provider |github )?review|reviews nothing|(doesn't|does not) review|without (a |any )?review"] ]
 },
 {
   id: "linkedin", also: ["developer.linkedin.com"], name: "LinkedIn", site: "linkedin.com", setup: "https://composio.dev/auth",
@@ -329,6 +332,7 @@ globalThis.CHECKS = [
   { app: "hubspot", v: "Added", was: "Works on day one.", now: "It does, until 25 installs.", u: "https://community.hubspot.com/t/new-marketplace-distribution-app-install-limits/139886" },
   { app: "outlook", v: "Corrected", was: "Every customer's admin has to approve.", now: "Only for certain permissions. Reading mail is on Microsoft's list. Sending isn't.", u: "https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-app-consent-policies" },
   { app: "github", v: "Corrected", was: "Instant, no approval.", now: "True for your own code. New organisations need an owner to approve OAuth apps.", u: "https://docs.github.com/en/organizations/managing-oauth-access-to-your-organizations-data/about-oauth-app-access-restrictions" },
+  { app: "github", v: "Added", was: "Nothing about tokens. We only found this by opening the real form.", now: "New apps give tokens that last eight hours. From 5 January 2027 you can't turn that off.", u: "https://blog.github.com/changelog/2026-12-04-require-expiring-user-tokens-for-new-github-apps-and-oauth-apps-ga-ga/" },
   { app: "salesforce", v: "Added", was: "Nothing about which kind of app to create.", now: "New connected apps are off by default. Create an External Client App.", u: "https://trailhead.salesforce.com/content/learn/modules/salesforce-architect-certification-maintenance-winter-27/discover-whats-new-with-platform-identity-and-access-management-for-winter-27" },
   { app: "gmail", v: "Not verified", was: "", now: "How long Google's security audit takes, and what it costs." },
   { app: "salesforce", v: "Not verified", was: "", now: "Whether an External Client App works in another company's org without extra packaging." },

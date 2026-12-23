@@ -18,7 +18,7 @@ export async function askClaude(prompt, { url, auth, model } = access()) {
   const messages = [{ role: "user", content: prompt }], seen = []; let text = "";
   for (let turn = 0; turn < 4; turn++) {
     const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...auth, "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model, max_tokens: 12000, messages, tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 10 }] }) });
-    if (!r.ok) { console.error("research", model, r.status, (await r.text()).slice(0, 500)); throw new Error(r.status === 402 ? "The research budget for this demo is used up. The eight guides still work." : r.status === 429 ? "Too many requests right now. Try again in a minute." : "The research service is down. Try again later."); }
+    if (!r.ok) { if (r.status === 401 || r.status === 403) console.error("Check AI Gateway: it needs a card on file or a valid key."); console.error("research", model, r.status, (await r.text()).slice(0, 500)); throw new Error(r.status === 402 ? "The research budget for this demo is used up. The eight guides still work." : r.status === 429 ? "Too many requests right now. Try again in a minute." : "The research service is down. Try again later."); }
     const d = await r.json();
     for (const b of d.content) { if (b.type === "text") text += b.text; if (b.type === "web_search_tool_result" && Array.isArray(b.content)) b.content.forEach(x => x.url && seen.push(x.url)); }
     if (d.stop_reason !== "pause_turn") break;

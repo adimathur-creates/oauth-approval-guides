@@ -52,7 +52,7 @@ with sync_playwright() as p:
     g.goto(U+'#gmail'); g.wait_for_selector('[data-test]'); g.click('[data-test]'); g.wait_for_selector('text=of our',timeout=8000); ok('self test scores','of our 7 key facts' in g.inner_text('main')); g.screenshot(path='../shots/test.png')
     ok('no script errors',not g.errs); print(g.errs)
     for m,w in [('bad','no sources'),('none','No OAuth here'),('deny','said no'),('nosearch','Web search')]:
-        g=page(m); g.goto(U+'#new'); g.wait_for_selector('#app'); g.fill('#app','Acme'); g.click('.go'); g.wait_for_selector('.flag',timeout=8000); ok('refuses: '+m,w in g.inner_text('main'))
+        g=page(m); g.goto(U+'#new'); g.wait_for_selector('#app'); g.fill('#app','Acme'); g.click('.go'); g.wait_for_selector('.flag',timeout=8000); ok('refuses: '+m,w in g.inner_text('main')); ok('retry box is readable: '+m,g.evaluate("getComputedStyle(document.getElementById('app')).color")!='rgb(255, 255, 255)')
     g=page('badcheck'); g.goto(U+'#new'); g.fill('#app','Acme'); g.click('.go'); g.wait_for_selector('.steps li',timeout=8000); ok('failed check is admitted',"second check didn't finish" in g.inner_text('main'))
     g=page('outsider'); g.goto(U+'#new'); g.fill('#app','Acme'); g.click('.go'); g.wait_for_selector('.steps li',timeout=8000); g.click('[data-copy=link]'); g.wait_for_timeout(200); ok('outsider gets full text',g.evaluate('navigator.clipboard.readText()').startswith('# Acme'))
     g=page('ok'); g.goto(U+'#new'); g.fill('#app','Acme'); g.click('.go'); g.wait_for_selector('[data-stop]'); g.click('[data-stop]'); g.wait_for_selector('#app',timeout=5000); ok('stop works',True)
