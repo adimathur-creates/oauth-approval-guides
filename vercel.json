@@ -1,0 +1,1 @@
+{ "outputDirectory": "public", "functions": { "api/research.js": { "maxDuration": 300 } } }

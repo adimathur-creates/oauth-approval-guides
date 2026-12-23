@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>OAuth approval guides</title>
+<meta name="claude:search" content="A planner and library of guides for getting an OAuth app approved, so users of an AI agent can connect Gmail, Slack, HubSpot and others. Pick a launch date to see when each app must be submitted, open a guide with steps and blockers, or name any app and have a new guide researched live. Dark navy timeline chart with sky-blue bars.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--sea:#0a2540;--deep:#071b30;--sky:#8fd3ff;--pink:#ff5c8a;--on:#fff;--soft:#b9d3e8;--line:#ffffff2e;--bg:light-dark(#fff,#071b30);--ink:light-dark(#0a2540,#f2f8fd);--mut:light-dark(#4a6076,#a9c3d8);--rule:light-dark(#d3dde6,#24425e);--tint:light-dark(#e6f4ff,#0f3150);--link:light-dark(#0b5c96,#8fd3ff);--bad:light-dark(#c2184f,#ff85a8)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}.in{max-width:1180px;margin:auto}.sea{background:var(--sea);color:var(--on)}
+h1{font-weight:300;font-size:clamp(34px,5.2vw,60px);line-height:1.05;letter-spacing:-.02em;margin:0 0 16px;max-width:19ch;text-wrap:balance}
+h2{font-weight:300;font-size:clamp(26px,3.2vw,36px);line-height:1.12;letter-spacing:-.01em;margin:0 0 12px;text-wrap:balance}h3{font-size:18px;line-height:1.3;margin:0 0 4px}
+p{margin:0 0 12px;max-width:68ch}a{color:var(--link)}.sea a{color:var(--sky)}.lead{font-size:18px}.sea .lead{color:var(--soft)}.small{font-size:14px;color:var(--mut)}.sea .small{color:var(--soft)}
+button,input,select{font:inherit;font-size:16px;min-height:44px;border-radius:8px}
+button{cursor:pointer;border:1px solid currentColor;background:none;color:inherit;padding:8px 16px;font-weight:600}button.go{background:var(--sky);border-color:var(--sky);color:#0a2540}button:disabled{opacity:.55;cursor:default}
+input,select{border:1px solid var(--line);background:#ffffff14;color:#fff;padding:8px 12px}select option{color:#0a2540}
+:focus-visible{outline:3px solid var(--pink);outline-offset:2px}h1:focus{outline:0}[hidden]{display:none!important}
+code{font-size:.92em;overflow-wrap:anywhere}html{scroll-padding-top:16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+nav{background:var(--sea);color:#fff;padding:14px max(5vw,16px)}nav .in{display:flex;gap:6px 22px;align-items:center;flex-wrap:wrap}nav a{color:#fff;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}nav a:first-child{font-weight:700;margin-right:auto}nav a:hover{text-decoration:underline}
+</style>
+<nav><div class="in"><a href="#home">OAuth approval guides</a><a href="#new">New guide</a><a href="#evidence">What was checked</a><a href="#how">How it works</a></div></nav>
+<main id="main"><div class="band sea"><div class="in"><h1>Will your users be able to connect by launch day?</h1><p class="lead">What your agent asks for decides how long approval takes. Loading the guides.</p></div></div></main>
+<style>
+.ctl{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:end;margin:24px 0 20px}.ctl label{display:grid;gap:4px;font-size:14px;color:var(--soft)}.ctl .grow{flex:1 1 180px}.ctl input,.ctl select{width:100%}input[type=date]{color-scheme:dark}
+.chart{border-top:1px solid var(--line)}.app{display:grid;grid-template-columns:150px minmax(0,1fr);border-bottom:1px solid var(--line);padding:8px 0}.app>b{padding-top:11px;line-height:1.25}
+.row{display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr) 190px;gap:14px;align-items:center;text-decoration:none;color:#fff!important;min-height:44px;border-radius:6px;padding:2px 6px}.row:hover{background:#ffffff14}.row span:last-child{text-align:right;font-size:15px;line-height:1.25}.row small{display:block;font-size:13px;color:var(--soft)}
+.track{position:relative;height:22px;border-right:2px solid #fff}.bar,.open{position:absolute;top:4px;height:14px}.bar{background:var(--sky);right:0}.bar.late{background:var(--pink)}.open{background:repeating-linear-gradient(115deg,var(--sky) 0 3px,transparent 3px 8px);width:9%}.open.late{background:repeating-linear-gradient(115deg,var(--pink) 0 3px,transparent 3px 8px)}.dot{position:absolute;right:-8px;top:4px;width:14px;height:14px;border-radius:50%;background:#fff}.now{position:absolute;top:-10px;bottom:-10px;width:0;border-left:1px dashed #ffffff80}
+.late-t{color:#ff9dba;font-weight:600}.axis{display:grid;grid-template-columns:150px minmax(0,1fr);font-size:13px;color:var(--soft)}.axis>div{display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr) 190px;gap:14px;padding:6px}.axis i{position:absolute;font-style:normal;white-space:nowrap;transform:translateX(-50%)}.axis em{display:block;position:relative;height:20px;font-style:normal}
+.key{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:14px;font-size:14px;color:var(--soft)}.key span{display:flex;align-items:center;gap:8px}.key i{position:static;width:26px;height:12px;display:inline-block}
+@media(max-width:860px){.app,.axis{display:block}.app>b{display:block;padding:6px 6px 0}.row{grid-template-columns:minmax(0,1fr) minmax(0,150px);gap:2px 12px;padding:8px 6px}.row .track{grid-column:1/-1;grid-row:2}.axis>div{display:block}.axis>div>:not(em){display:none}.axis i:nth-of-type(n+2):not(:last-child){display:none}.row .track{margin-right:8px}}@media(max-width:480px){nav .in{gap:0 18px}nav a:first-child{width:100%;margin:0;min-height:32px}nav a{min-height:40px}}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px clamp(28px,5vw,72px)}@media(max-width:800px){.two{grid-template-columns:minmax(0,1fr)}}
+.ask{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.ask input{flex:1 1 220px}.lite .ask input{border-color:var(--mut);background:var(--bg);color:var(--ink)}
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 32px;border-top:1px solid var(--rule);padding-top:16px}.trio p{color:var(--mut)}@media(max-width:700px){.trio{grid-template-columns:minmax(0,1fr)}}.msg input{border-color:var(--mut);background:var(--bg);color:var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{font-weight:400;padding:6px 12px;border-color:var(--rule);border-radius:99px;font-size:15px}.chips button:hover{border-color:currentColor}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;gap:10px}summary::before{content:"+";font-weight:300;font-size:26px;line-height:1;width:18px}details[open]>summary::before{content:"–"}
+.jobs{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0}.jobs button{border-color:var(--line);font-weight:400;text-align:left}.jobs button[aria-pressed=true]{background:#fff;color:#0a2540;border-color:#fff;font-weight:600}
+.ans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 28px;border-top:1px solid var(--line);margin-top:8px}.ans>div{padding:16px 0}.ans dt,.ans .k{font-size:14px;color:var(--soft)}.ans .v{font-size:clamp(20px,2.4vw,27px);font-weight:300;line-height:1.15;margin:4px 0 8px}.ans p{font-size:15px;color:var(--soft);margin:0}@media(max-width:760px){.ans{grid-template-columns:minmax(0,1fr)}.ans>div{border-bottom:1px solid var(--line)}}
+.stages{display:flex;margin:22px 0 4px;min-height:14px;gap:2px}.stages i{height:16px;background:var(--sky)}.stages i:nth-child(even){background:#5fb2e6}.stages i.u{background:repeating-linear-gradient(115deg,var(--sky) 0 3px,transparent 3px 8px)}.stl{list-style:none;margin:10px 0 0;padding:0}.stl li{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:15px}
+.steps{list-style:none;margin:0;padding:0;counter-reset:n}.steps li{display:grid;grid-template-columns:44px minmax(0,1fr) 170px;gap:0 14px;padding:18px 0;border-top:1px solid var(--rule)}.steps input{width:26px;min-height:26px;height:26px;margin:0;accent-color:#0b5c96}.steps p{margin:0;color:var(--mut)}.steps .who{font-size:14px;text-align:right}.steps li.done h3{text-decoration:line-through;opacity:.6}@media(max-width:700px){.steps li{grid-template-columns:36px minmax(0,1fr)}.steps .who{grid-column:2;text-align:left;margin-top:6px}}
+.stuck{border-top:1px solid var(--rule)}.stuck details{border-bottom:1px solid var(--rule)}.stuck details>div{padding:0 0 14px 28px}.stuck summary{font-size:18px;padding:8px 0}
+.msg{background:var(--tint);padding:clamp(16px,3vw,28px);border-radius:10px}.msg pre{white-space:pre-wrap;font:inherit;margin:0 0 16px;overflow-wrap:anywhere}
+.src{font-size:14px;white-space:nowrap}ul.plain{margin:0;padding-left:20px}ul.plain li{margin-bottom:8px;max-width:68ch}.acts{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0 0}
+.flag{border:1px solid var(--pink);border-radius:8px;padding:14px 16px;margin:0 0 14px}.flag p:last-child{margin:0}.run{list-style:none;padding:0;margin:20px 0}.run li{padding:12px 0;border-top:1px solid var(--rule);display:grid;grid-template-columns:28px minmax(0,1fr);gap:4px 10px}.run li.wait{opacity:.5}.run li>i{width:14px;height:14px;border-radius:50%;border:2px solid var(--link);margin-top:6px}.run li.on>i{border-top-color:transparent;animation:sp 1s linear infinite}.run li.ok>i{background:var(--link)}.run li.bad>i{background:var(--pink);border-color:var(--pink)}@keyframes sp{to{transform:rotate(1turn)}}
+.chk{list-style:none;margin:0;padding:0}.chk li{display:grid;grid-template-columns:130px minmax(0,1fr);gap:4px 14px;padding:10px 0;border-top:1px solid var(--rule)}.chk b.contradicted,.chk b.no{color:var(--bad)}@media(max-width:560px){.chk li{grid-template-columns:minmax(0,1fr)}}
+footer{padding:28px max(5vw,16px);border-top:1px solid var(--rule)}.say{min-height:22px;font-size:14px;margin:8px 0 0}
+</style>
+<footer><div class="in small"><p id="foot">Built by Adi Mathur for Composio's APM, integrations take-home. Not a Composio product, and no Composio internal data was used.</p></div></footer>
+<script src="data.js"></script><script src="engine.js"></script><script src="app.js"></script>
+</body></html>
