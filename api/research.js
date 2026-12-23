@@ -15,18 +15,21 @@ export function access(oidc) {
   if (gate) return { kind: "claude", url: "https://ai-gateway.vercel.sh/v1/messages", auth: { authorization: `Bearer ${gate}` }, models: [v.RESEARCH_MODEL || "anthropic/claude-sonnet-5.6"] };
   return null;
 }
-async function think(ai, prompt) {
-  let last = 0;
-  for (const model of ai.models) {
-    const r = ai.kind === "gemini"
-      ? await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model.trim()}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": ai.key }, body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", maxOutputTokens: 24000 } }) })
-      : await fetch(ai.url, { method: "POST", headers: { "content-type": "application/json", ...ai.auth, "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model, max_tokens: 12000, messages: [{ role: "user", content: prompt }] }) });
+/* Free models are often busy. A busy one goes to the back of the line for the rest of this run. */
+async function think(ai, prompt, quick) {
+  let last = 0; const line = [...ai.models, ...ai.models.slice(0, 2)];
+  for (const [i, model] of line.entries()) {
+    if (i === ai.models.length) await new Promise(r => setTimeout(r, ai.pause ?? 5000));
+    const late = () => { ai.models = [...ai.models.filter(m => m !== model), model]; };
+    let r; try { r = ai.kind === "gemini"
+      ? await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model.trim()}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": ai.key }, body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", maxOutputTokens: 24000, ...(quick ? { thinkingConfig: { thinkingLevel: "low" } } : {}) } }), signal: AbortSignal.timeout(80000) })
+      : await fetch(ai.url, { method: "POST", headers: { "content-type": "application/json", ...ai.auth, "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model, max_tokens: 12000, messages: [{ role: "user", content: prompt }] }), signal: AbortSignal.timeout(110000) }); } catch (e) { console.error("model", model, e.name); last = 504; late(); continue; }
     if (r.ok) {
       const d = await r.json(), text = ai.kind === "gemini" ? (d.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("") : d.content.filter(b => b.type === "text").map(b => b.text).join("");
       if (text) return text;
       last = 500; continue;
     }
-    last = r.status; console.error("model", model, r.status, (await r.text()).slice(0, 400));
+    last = r.status; console.error("model", model, r.status, (await r.text()).slice(0, 400)); late();
     if (![404, 429, 500, 503].includes(r.status)) break;
   }
   throw new Error(last === 429 || last === 402 ? "This demo has used up its free research for now. Try again later. The eight guides still work." : "The research service didn't answer. Try again in a minute.");
@@ -79,17 +82,23 @@ export async function investigate(app, ai, say, { openPage = open, ask = think }
   const pages = new Map(), tried = new Set();
   const visit = async list => { const fresh = [...new Set(list.map(safe).filter(Boolean))].filter(u => !tried.has(u)).slice(0, 9); await Promise.all(fresh.map(async u => { tried.add(u); const p = await openPage(u); if (p) pages.set(p.url, p); say({ t: "open", url: u, ok: !!p }); })); };
   say({ t: "step", n: 0 });
-  const plan = E.parse(await ask(ai, E.planPages(app)));
+  const plan = E.parse(await ask(ai, E.planPages(app), true));
   if (plan.none) throw new Error(String(plan.reason || "I couldn't tell which app that is. Try its website.").slice(0, 200));
   const site = String(plan.site || "").replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, "");
   await visit([...(Array.isArray(plan.urls) ? plan.urls : []).slice(0, 7), ...(site ? [`https://developers.${root(site)}/`, `https://docs.${root(site)}/llms.txt`] : [])]);
   if (!pages.size && site) await visit([`https://${site}/`, `https://www.${site}/developers`, `https://help.${root(site)}/`]);
-  const links = new Map(); for (const p of pages.values()) for (const l of p.links) if (!tried.has(l.u) && (KEY.lastIndex = 0, KEY.test(l.u + " " + l.t))) links.set(l.u, l.t);
+  /* Only the provider's own links, best match first. The agent picks from these by number, so it can't invent an address. */
+  const homes = new Set([site, ...[...pages.keys()].map(u => new URL(u).hostname)].filter(Boolean).map(root));
+  const found = () => { const m = new Map(); for (const p of pages.values()) for (const l of p.links) { const x = new URL(l.u), n = new Set((l.u + " " + l.t).toLowerCase().match(KEY) || []).size; if (n && !tried.has(l.u) && !m.has(l.u) && homes.has(root(x.hostname)) && !/\/(de|fr|es|ja|jp|ko|zh|pt|it|nl|ru|tr|pl|sv|id|ar|vi|th)([-_][a-z]{2,4})?\//i.test(x.pathname) && !/\.(pdf|zip|png|jpe?g|svg|mp4)$/i.test(x.pathname)) m.set(l.u, { u: l.u, t: l.t, n }); } return [...m.values()].sort((a, b) => b.n - a.n); };
   const opened = () => [...pages.values()].map(p => ({ url: p.url, title: p.title }));
-  const more = E.parse(await ask(ai, E.morePages(app, opened(), [...links].slice(0, 160).map(([u, t]) => ({ u, t })))));
-  await visit(Array.isArray(more.urls) ? more.urls : []);
+  for (let round = 0; round < 2 && pages.size < 14; round++) {
+    const links = found().slice(0, 140); if (!links.length) break;
+    const more = E.parse(await ask(ai, E.morePages(app, opened(), links), true));
+    const pick = (Array.isArray(more.pick) ? more.pick : []).map(n => links[Number(n) - 1]?.u).filter(Boolean); if (!pick.length) break;
+    await visit(pick);
+  }
   if (!pages.size) throw new Error("None of this app's developer pages could be opened. Try its website address.");
-  const read = [...pages.values()].slice(0, 16).map(p => ({ url: p.url, title: p.title, text: focus(p.text) }));
+  const read = [...pages.values()].slice(0, 20).map(p => ({ url: p.url, title: p.title, text: focus(p.text) }));
   say({ t: "step", n: 1 });
   const v = E.validate(E.parse(await ask(ai, E.research(app, read))), read.map(p => p.url), Object.fromEntries([...pages.values()].map(p => [p.url, p.text])));
   if (!v.guide) throw new Error(v.errors.join(" "));
