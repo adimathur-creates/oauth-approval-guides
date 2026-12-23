@@ -38,7 +38,7 @@ No secret belongs in this repository.
 - The second agent can miss mistakes. A person should open the sources.
 - The generator's score is a word match. `npm run eval` runs it on all eight apps and costs API credit.
 - 92 apps are names only.
-- Two runs on the same app can differ. The free models are often busy, so a run may use a weaker one.
+- Two runs on the same app can differ. The free models are often busy, and the four better ones hit their daily limit after about ten runs in one night. A smaller model then takes over and the guide says so.
 - The agent doesn't read forums, so it can miss a provider's latest wait. Zoom's blog says 5 business days, but its team said about 10 days on its forum this month.
 - Google may use free-tier prompts to improve its products. We only send app names and public pages.
 

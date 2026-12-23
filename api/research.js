@@ -34,7 +34,7 @@ async function think(ai, prompt, quick) {
     const run = async model => {
       open++; const left = (ai.until || Infinity) - Date.now();
       try { const r = await call(ai, model, prompt, quick ? "low" : "medium", AbortSignal.any([stop.signal, AbortSignal.timeout(Math.max(1000, Math.min(quick ? 30000 : 100000, left)))]));
-        if (r.text) { busy.delete(model); if (!done) { done = true; console.log("used", model, quick ? "quick" : "full"); resolve(r.text); } }
+        if (r.text) { busy.delete(model); if (!done) { done = true; if (!quick) ai.small = all.length > 1 && model === small[0]; console.log("used", model, quick ? "quick" : "full"); resolve(r.text); } }
         else { last = r.status; busy.add(model); if ([400, 401, 402, 403, 404, 429].includes(last)) dead.add(model); } }
       catch (e) { if (!done) { console.error("model", model, e.name); last = 504; busy.add(model); } }
       open--; wake();
@@ -163,7 +163,8 @@ export async function investigate(app, ai, say, { openPage = open, ask = think, 
   if (!v.guide) throw new Error("The draft broke our rules twice, so it isn't shown. " + v.errors.join(" "));
   const verify = async g => { const list = E.claims(g), cited = new Set(list.map(c => c.url)); return E.readChecks(E.parse(await ask(ai, E.recheck(list, read.filter(p => cited.has(p.url))))), list); };
   const end = ai.until, room = () => (end || Infinity) - Date.now(), within = ms => { if (end) ai.until = Math.min(end, Date.now() + ms); };
-  say({ t: "guide", guide: v.guide, notes: v.notes }); say({ t: "step", n: 2 });
+  const weaker = () => ai.small ? ["The better free models were busy or out of runs for today, so a smaller one wrote this. Check it more carefully."] : [];
+  say({ t: "guide", guide: v.guide, notes: [...v.notes, ...weaker()] }); say({ t: "step", n: 2 });
   let checks = null; within(70000); try { checks = await verify(v.guide); } catch (e) { console.error("check", e.message); }
   /* What the check disputes or can't find goes back to be fixed, then the new version is checked too. */
   const weak = c => c.filter(x => x.verdict !== "supported").length, bad = checks ? weak(checks) : 0;
@@ -171,7 +172,7 @@ export async function investigate(app, ai, say, { openPage = open, ask = think, 
     say({ t: "fix", n: bad, of: checks.length });
     try {
       within(room() - 35000); const w = check(await ask(ai, `${prompt}\n\n${E.revise(v.guide, checks)}`));
-      if (w.guide) { within(60000); const again = await verify(w.guide); if (weak(again) / again.length <= bad / checks.length) { say({ t: "guide", guide: w.guide, notes: [...w.notes, `The second check questioned ${bad} of ${checks.length} claims in the first draft. The agent corrected or removed them, and this version was checked again.`] }); checks = again; } }
+      if (w.guide) { const small = weaker(); within(60000); const again = await verify(w.guide); if (weak(again) / again.length <= bad / checks.length) { say({ t: "guide", guide: w.guide, notes: [...w.notes, ...small, `The second check questioned ${bad} of ${checks.length} claims in the first draft. The agent corrected or removed them, and this version was checked again.`] }); checks = again; } }
     } catch (e) { console.error("fix", e.message); }
   }
   say({ t: "checks", checks });
