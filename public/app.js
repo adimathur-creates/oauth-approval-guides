@@ -7,7 +7,7 @@ const today = () => { const d = new Date(); return new Date(d.getFullYear(), d.g
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const from = s => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s || ""); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
 const nice = (d, y) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(y || d.getFullYear() !== today().getFullYear() ? { year: "numeric" } : {}) });
-const hrs = ([a, b]) => { if (!b) return "Not estimated"; const H = n => Math.round(n / 30) / 2, u = n => H(n) === 1 ? "hour" : "hours"; return b <= 60 ? `${a} to ${b} minutes` : a < 60 ? `${a} minutes to ${H(b)} ${u(b)}` : `${H(a)} to ${H(b)} hours`; };
+const hrs = ([a, b]) => { const H = n => Math.round(n / 30) / 2, u = n => H(n) === 1 ? "hour" : "hours"; if (!b) return "Not estimated"; if (a === b) return b <= 60 ? `About ${b} minutes` : `About ${H(b)} ${u(b)}`; return b <= 60 ? `${a} to ${b} minutes` : a < 60 ? `${a} minutes to ${H(b)} ${u(b)}` : `${H(a)} to ${H(b)} hours`; };
 const S = { launch: "", kind: "", q: "", app: "", run: null, drafts: store.get("drafts", {}), db: null, ai: undefined };
 { const l = from(store.get("launch", "")); S.launch = iso(l && l > today() ? l : E.addDays(today(), 70)); }
 const src = (g, id) => { const s = g.sources.find(x => x.id === id); return s ? ` <a class="src" target="_blank" rel="noopener" href="${h(s.u)}" title="${h(s.t)}">source</a>` : ""; };

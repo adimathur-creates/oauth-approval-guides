@@ -50,7 +50,7 @@ globalThis.Engine = (() => {
   function parse(text) {
     const t = String(text || ""), a = t.indexOf("{"), b = t.lastIndexOf("}");
     if (a < 0 || b <= a) throw new Error("The agent's answer had no guide in it.");
-    try { return JSON.parse(t.slice(a, b + 1)); } catch { throw new Error("The agent's answer was cut short or badly formed."); }
+    const j = t.slice(a, b + 1); for (const x of [j, j.replace(/,\s*([}\]])/g, "$1")]) try { return JSON.parse(x); } catch {} { throw new Error("The agent's answer was cut short or badly formed."); }
   }
   /* Returns {guide, errors, notes}. Any error means the guide is refused.
      A wait with no source is removed, never shown. seen = URLs the search really returned. */
@@ -75,6 +75,8 @@ globalThis.Engine = (() => {
       }).filter(s => s.t),
       note: str(j.note), s: src(j.s)
     })).filter(j => j.label);
+    /* An audit with no published time must still show up in the plan, or the submit-by date looks complete when it isn't. */
+    jobs.filter(j => j.kind === "audit" && !j.stages.some(s => /audit|security|assess/i.test(s.t))).forEach(j => j.stages.push({ t: "Security audit", s: j.s }));
     if (cut) notes.push(`${cut} waiting ${cut === 1 ? "time" : "times"} ${texts ? "couldn't be found on the page cited" : "had no source"}, so ${cut === 1 ? "it was" : "they were"} removed.`);
     if (!jobs.length) errors.push("It doesn't say what an agent could ask for.");
     jobs.filter(j => !j.kind).forEach(j => errors.push(`"${j.label}" doesn't say who approves it.`));
@@ -151,7 +153,7 @@ Rules:
 - Never estimate a review time. If the provider doesn't publish one, leave out lo, hi and u for that stage, and add it to "unknown".
 ${pages ? '- Every "s" is the number of the page that says it, such as "p3". Every job, step and blocker needs one if a page supports it.' : '- Every "s" must be the id of a source you actually found. Never invent a URL.'}
 - Put it in your own words. Short, plain sentences. No jargon, no marketing words, no em dashes.
-- Split jobs by what changes the approval. Give 1 to 3 jobs. If nothing changes it, give one.
+- Split jobs by what changes the approval. Give 1 to 3 jobs, and put the one for users outside the developer's company first. A job only for the developer's own company has kind "none" if no one reviews it. If nothing changes it, give one.
 - If two products of the same provider have different reviews, make them separate jobs or keep the most common one. Never put them in one job as if one follows the other.
 - Composio runs the sign-in, exchanges the code and stores the tokens. Leave out steps about coding any of that. Do include every setting in the provider's console, and copying the client ID and secret into Composio.
 - If the pages don't say that a review is needed, say "The pages we read don't mention a review". The same goes for anything else a page is silent about, such as whether the redirect domain is checked: put it in "unknown", and never write that the provider doesn't do it.
