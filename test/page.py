@@ -57,7 +57,8 @@ with sync_playwright() as p:
     g=page('outsider'); g.goto(U+'#new'); g.fill('#app','Acme'); g.click('.go'); g.wait_for_selector('.steps li',timeout=8000); g.click('[data-copy=link]'); g.wait_for_timeout(200); ok('outsider gets full text',g.evaluate('navigator.clipboard.readText()').startswith('# Acme'))
     g=page('ok'); g.goto(U+'#new'); g.fill('#app','Acme'); g.click('.go'); g.wait_for_selector('[data-stop]'); g.click('[data-stop]'); g.wait_for_selector('#app',timeout=5000); ok('stop works',True)
     # own server
-    g=page(); g.route('**/api/research',lambda r:r.fulfill(json={"text":json.dumps(G if json.loads(r.request.post_data)['step']=='research' else C),"seen":["https://docs.acme.test/oauth"]}))
+    g=page(); ND="\n".join(json.dumps(x) for x in [{"t":"step","n":0},{"t":"open","url":"https://docs.acme.test/oauth","ok":True},{"t":"open","url":"https://docs.acme.test/gone","ok":False},{"t":"step","n":1},{"t":"guide","guide":G,"notes":["1 waiting time couldn't be found on the page cited, so it was removed."]},{"t":"step","n":2},{"t":"checks","checks":C["checks"]}])+"\n"
+    g.route('**/api/research',lambda r:r.fulfill(status=200,content_type='application/x-ndjson',body=ND))
     g.goto(U+'#new'); g.fill('#app','Acme'); g.click('.go'); g.wait_for_selector('.steps li',timeout=8000); g.click('[data-copy=link]'); g.wait_for_timeout(300); L=g.evaluate('navigator.clipboard.readText()'); ok('link carries the guide','#x.' in L); print('link length',len(L))
     g2=page(); g2.goto(L); g2.wait_for_selector('.steps li'); ok('shared link opens elsewhere','Acme CRM' in g2.inner_text('h1') and 'Disputed' in g2.inner_text('main'))
     for w in (360,390,720,1280):
